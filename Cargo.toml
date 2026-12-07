@@ -1,0 +1,23 @@
+[package]
+name = "bclr"
+version = "0.1.0"
+edition = "2024"
+description = "Bounded Continual Learning Runtime: pure, zero-dependency, no_std abstractions for safe dual-speed continual learning."
+repository = "https://github.com/ZeroProphet/bclr"
+license = "MIT OR Apache-2.0"
+keywords = ["continual-learning", "machine-learning", "state-machine", "semilattice", "no-std"]
+categories = ["algorithms", "no-std"]
+
+[dependencies]
+
+[lints.rust]
+missing_docs = "deny"
+unsafe_code = "forbid"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+indexing_slicing = "deny"
