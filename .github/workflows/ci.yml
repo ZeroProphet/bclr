@@ -20,3 +20,12 @@ jobs:
       - run: cargo test --workspace
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo doc --workspace --no-deps
+
+  python-lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uvx ruff check paper/experiments
+      - run: uvx ruff format --check paper/experiments
+      - run: uvx mypy --config-file pyproject.toml paper/experiments

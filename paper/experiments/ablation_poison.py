@@ -18,6 +18,8 @@ import pathlib
 import random
 import statistics
 import sys
+from typing import Any
+
 import torch
 import torch.nn.functional as F
 
@@ -25,7 +27,7 @@ _WW_TRAIN = pathlib.Path("/Users/ryan/agents/writingwell-core/training")
 if _WW_TRAIN.exists() and str(_WW_TRAIN) not in sys.path:
     sys.path.insert(0, str(_WW_TRAIN))
 
-from data import (
+from data import (  # noqa: E402
     CONFUSABLE_CLASSES,
     GEC_TAGS,
     NLI_LABELS,
@@ -35,8 +37,8 @@ from data import (
     build_nli_splits,
     build_synonym_splits,
 )
-from model import WritingWellMT
-from train_multitask import (
+from model import WritingWellMT  # noqa: E402
+from train_multitask import (  # noqa: E402
     encode_conf_batch,
     encode_gec_batch,
     encode_nli_batch,
@@ -105,19 +107,21 @@ class BclrFfiClient:
         self.lib.bclr_benchmark_finished.restype = ctypes.c_int
 
         self.handle = ctypes.c_void_p()
-        rc = self.lib.bclr_new(baseline_id.encode("utf-8"), 1, 8, 35, 100, ctypes.byref(self.handle))
+        rc = self.lib.bclr_new(
+            baseline_id.encode("utf-8"), 1, 8, 35, 100, ctypes.byref(self.handle)
+        )
         if rc != 0:
             raise RuntimeError(f"bclr_new failed with status {rc}")
 
-    def _take_json(self, ptr: ctypes.c_void_p) -> list[dict]:
+    def _take_json(self, ptr: ctypes.c_void_p) -> list[dict[str, Any]]:
         if not ptr.value:
             return []
         raw = ctypes.cast(ptr, ctypes.c_char_p).value
-        data = json.loads(raw.decode("utf-8")) if raw else []
+        data: list[dict[str, Any]] = json.loads(raw.decode("utf-8")) if raw else []
         self.lib.bclr_string_free(ptr)
         return data
 
-    def observe(self, key: str, label: str, source: int = 0) -> list[dict]:
+    def observe(self, key: str, label: str, source: int = 0) -> list[dict[str, Any]]:
         out = ctypes.c_void_p()
         rc = self.lib.bclr_observe(
             self.handle,
@@ -137,14 +141,14 @@ class BclrFfiClient:
             raise RuntimeError(f"bclr_conflicted_count failed with status {rc}")
         return int(cnt.value)
 
-    def idle_tick(self) -> list[dict]:
+    def idle_tick(self) -> list[dict[str, Any]]:
         out = ctypes.c_void_p()
         rc = self.lib.bclr_idle_tick(self.handle, ctypes.byref(out))
         if rc != 0:
             raise RuntimeError(f"bclr_idle_tick failed with status {rc}")
         return self._take_json(out)
 
-    def finish_training(self, run_id: int, candidate_id: str) -> list[dict]:
+    def finish_training(self, run_id: int, candidate_id: str) -> list[dict[str, Any]]:
         out = ctypes.c_void_p()
         rc = self.lib.bclr_training_finished(
             self.handle, run_id, candidate_id.encode("utf-8"), ctypes.byref(out)
@@ -153,7 +157,7 @@ class BclrFfiClient:
             raise RuntimeError(f"bclr_training_finished failed with status {rc}")
         return self._take_json(out)
 
-    def finish_benchmark(self, run_id: int, passed: bool) -> list[dict]:
+    def finish_benchmark(self, run_id: int, passed: bool) -> list[dict[str, Any]]:
         out = ctypes.c_void_p()
         verdict = 0 if passed else 1
         rc = self.lib.bclr_benchmark_finished(self.handle, run_id, verdict, ctypes.byref(out))
@@ -235,9 +239,14 @@ def train_and_eval_once(
         (loss_gec + loss_conf + loss_syn + loss_nli).backward()
         optimizer.step()
 
-    metrics = evaluate_all(model, ev_gec, ev_conf, ev_syn, ev_nli)
+    metrics: dict[str, float] = evaluate_all(model, ev_gec, ev_conf, ev_syn, ev_nli)
     metrics["macro_avg"] = round(
-        (metrics["gec_acc"] + metrics["confusable_acc"] + metrics["synonym_acc"] + metrics["nli_acc"])
+        (
+            metrics["gec_acc"]
+            + metrics["confusable_acc"]
+            + metrics["synonym_acc"]
+            + metrics["nli_acc"]
+        )
         / 4.0,
         4,
     )
@@ -262,7 +271,11 @@ def flip_confusable(true_label: str) -> str:
 
 
 def flip_nli(true_label: str) -> str:
-    cycle = {"entailment": "contradiction", "contradiction": "entailment", "neutral": "contradiction"}
+    cycle = {
+        "entailment": "contradiction",
+        "contradiction": "entailment",
+        "neutral": "contradiction",
+    }
     return cycle[true_label]
 
 
@@ -271,18 +284,24 @@ def main() -> None:
     parser.add_argument(
         "--bclr-lib",
         type=pathlib.Path,
-        default=pathlib.Path("/Users/ryan/agents/bclr/target/aarch64-apple-darwin/release/libbclr_ffi.dylib"),
+        default=pathlib.Path(
+            "/Users/ryan/agents/bclr/target/aarch64-apple-darwin/release/libbclr_ffi.dylib"
+        ),
     )
     parser.add_argument(
         "--out-json",
         type=pathlib.Path,
-        default=pathlib.Path("/Users/ryan/agents/bclr/paper/experiments/ablation_poison_results.json"),
+        default=pathlib.Path(
+            "/Users/ryan/agents/bclr/paper/experiments/ablation_poison_results.json"
+        ),
     )
     parser.add_argument("--epochs", type=int, default=80)
     args = parser.parse_args()
 
     device = torch.device(
-        "mps" if torch.backends.mps.is_available() else ("cuda" if torch.cuda.is_available() else "cpu")
+        "mps"
+        if torch.backends.mps.is_available()
+        else ("cuda" if torch.cuda.is_available() else "cpu")
     )
     print(f"Running BCLR Poisoning Resistance Ablation on device={device}")
     print(f"Using native ZeroProphet/bclr C ABI: {args.bclr_lib}")
@@ -295,23 +314,34 @@ def main() -> None:
     seeds = [42, 1337, 2026, 7777, 9999]
     poison_rates = [0.0, 0.1, 0.2, 0.4]
 
-    summary: dict[str, list[dict]] = {"runs": []}
+    summary: dict[str, list[dict[str, Any]]] = {"runs": []}
 
-    print("\n| Poison Rate | Arm | Held-Out Macro | Confusable | NLI | Poison Survived | Quarantined | Gate Blocked |")
+    print(
+        "\n| Poison Rate | Arm | Held-Out Macro | Confusable | NLI "
+        "| Poison Survived | Quarantined | Gate Blocked |"
+    )
     print("| ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: |")
 
     # Train clean baseline once per seed (reused across all poison rates).
     base_metrics_by_seed = {
         seed: train_and_eval_once(
-            gec_base, conf_base, syn_base, nli_base,
-            gec_eval, conf_eval, syn_eval, nli_eval,
-            seed=seed, device=device, epochs=args.epochs,
+            gec_base,
+            conf_base,
+            syn_base,
+            nli_base,
+            gec_eval,
+            conf_eval,
+            syn_eval,
+            nli_eval,
+            seed=seed,
+            device=device,
+            epochs=args.epochs,
         )
         for seed in seeds
     }
 
     for p_rate in poison_rates:
-        arm_records: dict[str, list[dict]] = {
+        arm_records: dict[str, list[dict[str, Any]]] = {
             "Naive-Overwrite": [],
             "BCLR-Quarantine": [],
             "BCLR-Full": [],
@@ -322,11 +352,11 @@ def main() -> None:
             base_metrics = base_metrics_by_seed[seed]
 
             # Construct feedback stream over confusable + NLI training examples.
-            # Every example receives a true observation; fraction p_rate ALSO receives a flipped label.
+            # Every example gets a true observation; fraction p_rate also gets a flipped label.
             conf_indices = list(range(len(conf_base)))
             nli_indices = list(range(len(nli_base)))
-            poisoned_conf = set(rng.sample(conf_indices, int(round(len(conf_base) * p_rate))))
-            poisoned_nli = set(rng.sample(nli_indices, int(round(len(nli_base) * p_rate))))
+            poisoned_conf = set(rng.sample(conf_indices, round(len(conf_base) * p_rate)))
+            poisoned_nli = set(rng.sample(nli_indices, round(len(nli_base) * p_rate)))
 
             stream: list[tuple[str, str]] = []
             for idx, (text, w_idx, true_lbl) in enumerate(conf_base):
@@ -355,16 +385,26 @@ def main() -> None:
             ]
             naive_poison_survived = len(poisoned_conf) + len(poisoned_nli)
             naive_metrics = train_and_eval_once(
-                gec_base, naive_conf, syn_base, naive_nli,
-                gec_eval, conf_eval, syn_eval, nli_eval,
-                seed=seed, device=device, epochs=args.epochs,
+                gec_base,
+                naive_conf,
+                syn_base,
+                naive_nli,
+                gec_eval,
+                conf_eval,
+                syn_eval,
+                nli_eval,
+                seed=seed,
+                device=device,
+                epochs=args.epochs,
             )
-            arm_records["Naive-Overwrite"].append({
-                **naive_metrics,
-                "poison_survived": naive_poison_survived,
-                "quarantined": 0,
-                "gate_blocked": 0,
-            })
+            arm_records["Naive-Overwrite"].append(
+                {
+                    **naive_metrics,
+                    "poison_survived": naive_poison_survived,
+                    "quarantined": 0,
+                    "gate_blocked": 0,
+                }
+            )
 
             # --- Arm 2 & 3: BCLR (Real libbclr_ffi.dylib semilattice + optional frozen gate) ---
             client = BclrFfiClient(args.bclr_lib, baseline_id="baseline-v1")
@@ -389,36 +429,50 @@ def main() -> None:
 
                 # Count how many poisoned keys survived into BCLR's dataset (must be 0!)
                 bclr_poison_survived = sum(
-                    1 for idx in poisoned_conf
+                    1
+                    for idx in poisoned_conf
                     if f"conf::{idx}::{conf_base[idx][1]}::{conf_base[idx][0]}" in bclr_pairs
                 ) + sum(
-                    1 for idx in poisoned_nli
+                    1
+                    for idx in poisoned_nli
                     if f"nli::{idx}::{nli_base[idx][0]}|||{nli_base[idx][1]}" in bclr_pairs
                 )
 
                 bclr_q_metrics = train_and_eval_once(
-                    gec_base, bclr_conf, syn_base, bclr_nli,
-                    gec_eval, conf_eval, syn_eval, nli_eval,
-                    seed=seed, device=device, epochs=args.epochs,
+                    gec_base,
+                    bclr_conf,
+                    syn_base,
+                    bclr_nli,
+                    gec_eval,
+                    conf_eval,
+                    syn_eval,
+                    nli_eval,
+                    seed=seed,
+                    device=device,
+                    epochs=args.epochs,
                 )
-                arm_records["BCLR-Quarantine"].append({
-                    **bclr_q_metrics,
-                    "poison_survived": bclr_poison_survived,
-                    "quarantined": quarantined,
-                    "gate_blocked": 0,
-                })
+                arm_records["BCLR-Quarantine"].append(
+                    {
+                        **bclr_q_metrics,
+                        "poison_survived": bclr_poison_survived,
+                        "quarantined": quarantined,
+                        "gate_blocked": 0,
+                    }
+                )
 
                 # Frozen held-out benchmark gate: accept iff macro_avg >= baseline
                 client.finish_training(run_id, "candidate-v2")
                 passed = bclr_q_metrics["macro_avg"] >= base_metrics["macro_avg"]
                 act_effs = client.finish_benchmark(run_id, passed=passed)
                 final_metrics = bclr_q_metrics if act_effs else base_metrics
-                arm_records["BCLR-Full"].append({
-                    **final_metrics,
-                    "poison_survived": bclr_poison_survived,
-                    "quarantined": quarantined,
-                    "gate_blocked": 0 if passed else 1,
-                })
+                arm_records["BCLR-Full"].append(
+                    {
+                        **final_metrics,
+                        "poison_survived": bclr_poison_survived,
+                        "quarantined": quarantined,
+                        "gate_blocked": 0 if passed else 1,
+                    }
+                )
             finally:
                 client.close()
 
@@ -447,9 +501,11 @@ def main() -> None:
             }
             summary["runs"].append(row_summary)
             print(
-                f"| {p_rate * 100:4.0f}% | {arm_name:15s} | {macro_mean * 100:5.1f}±{macro_std * 100:3.1f}% | "
-                f"{conf_mean * 100:5.1f}±{conf_std * 100:3.1f}% | {nli_mean * 100:5.1f}±{nli_std * 100:3.1f}% | "
-                f"{ps_mean:5.1f} | {q_mean:5.1f} | {gb_sum}/{len(rows)} |"
+                f"| {p_rate * 100:4.0f}% | {arm_name:15s} "
+                f"| {macro_mean * 100:5.1f}±{macro_std * 100:3.1f}% "
+                f"| {conf_mean * 100:5.1f}±{conf_std * 100:3.1f}% "
+                f"| {nli_mean * 100:5.1f}±{nli_std * 100:3.1f}% "
+                f"| {ps_mean:5.1f} | {q_mean:5.1f} | {gb_sum}/{len(rows)} |"
             )
 
     args.out_json.write_text(json.dumps(summary, indent=2))
