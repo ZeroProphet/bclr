@@ -1,3 +1,7 @@
+[workspace]
+members = [".", "crates/bclr-ffi"]
+resolver = "3"
+
 [package]
 name = "bclr"
 version = "0.1.0"
