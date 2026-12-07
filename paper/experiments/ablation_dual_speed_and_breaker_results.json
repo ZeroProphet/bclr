@@ -1,0 +1,57 @@
+{
+  "experiment_2_dual_speed": [
+    {
+      "arm": "Online-SGD-Finetune",
+      "immediate_novel_acc": 1.0,
+      "adapt_latency_ms": 147.579,
+      "held_out_macro": 0.7621,
+      "forgetting_pp": 23.46
+    },
+    {
+      "arm": "Offline-Retrain-Only",
+      "immediate_novel_acc": 0.775,
+      "adapt_latency_ms": 4067.259,
+      "held_out_macro": 0.9958,
+      "forgetting_pp": 0.08
+    },
+    {
+      "arm": "BCLR-Dual-Speed",
+      "immediate_novel_acc": 1.0,
+      "adapt_latency_ms": 0.075,
+      "held_out_macro": 0.9967,
+      "forgetting_pp": 0.0
+    }
+  ],
+  "experiment_3_circuit_breaker": [
+    {
+      "true_failure_rate": 0.1,
+      "rollback_rate": 0.06,
+      "mean_steps_to_rollback": 8.5,
+      "max_failures_before_rollback": 4
+    },
+    {
+      "true_failure_rate": 0.3,
+      "rollback_rate": 0.62,
+      "mean_steps_to_rollback": 12.68,
+      "max_failures_before_rollback": 16
+    },
+    {
+      "true_failure_rate": 0.5,
+      "rollback_rate": 0.99,
+      "mean_steps_to_rollback": 9.52,
+      "max_failures_before_rollback": 12
+    },
+    {
+      "true_failure_rate": 0.7,
+      "rollback_rate": 1.0,
+      "mean_steps_to_rollback": 8,
+      "max_failures_before_rollback": 8
+    },
+    {
+      "true_failure_rate": 0.9,
+      "rollback_rate": 1.0,
+      "mean_steps_to_rollback": 8,
+      "max_failures_before_rollback": 8
+    }
+  ]
+}

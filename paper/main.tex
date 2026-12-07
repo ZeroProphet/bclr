@@ -1,0 +1,255 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{enumitem}
+\setlength{\emergencystretch}{1.5em}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue,
+  citecolor=blue,
+  urlcolor=blue
+}
+
+\newtheorem{proposition}{Proposition}
+\newtheorem{invariant}{Invariant}
+
+\title{\textbf{BCLR: A Formal, Zero-Dependency Runtime for\\Bounded Continual Learning in Local Agents}}
+\author{Ryan Kung\\
+ZeroProphet Lab\\
+\texttt{https://github.com/ZeroProphet/bclr}}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Local neural models embedded in editors and desktop operating systems must adapt to user-specific phrasing, domain jargon, and recurring corrections without calling remote APIs. In practice, naive online fine-tuning fails in production due to four coupled failure modes: feedback noise and contradictory label poisoning, self-reinforcing drift from raw model predictions, catastrophic forgetting of prior capabilities, and silent regression after model updates. We present \textbf{BCLR} (Bounded Continual Learning Runtime), a pure, zero-dependency, \texttt{\#![no\_std]} Rust abstraction library with a matching C ABI (\texttt{bclr-ffi}) that isolates the safety invariants of continual adaptation from model architectures and host I/O. BCLR combines four orthogonal primitives: (1) a join-semilattice quarantine ledger that absorbs contradictory labels into an isolated top state, (2) a type-enforced external-oracle and held-out leakage boundary, (3) a dual-speed consolidation state machine pairing sub-millisecond episodic overrides with idle fresh-weight retraining behind a frozen benchmark gate, and (4) an exact rational online circuit breaker that rolls back degraded models automatically. Across three empirical ablation studies driven through the compiled \texttt{libbclr\_ffi} binary on a multi-task Transformer (\texttt{writingwell-core}, 640 train / 200 strictly disjoint frozen held-out examples, 5 seeds), BCLR achieves \textbf{0.0\%} poison survival under up to 40\% contradictory feedback (outperforming naive overwrite by \textbf{+19.8 pp} macro accuracy, \textbf{+37.6 pp} confusable accuracy, and \textbf{+41.2 pp} NLI accuracy), adapts to novel user corrections in \textbf{0.07 ms} with \textbf{0.00 pp} catastrophic forgetting (compared to +23.46 pp forgetting under online SGD fine-tuning), and rolls back severely degraded deployments within the theoretical minimum of \textbf{8.0} user interactions.
+\end{abstract}
+
+\section{Introduction}
+Compact local models (100K to 2M parameters) can now execute editing, routing, and proofreading tasks in a few milliseconds on consumer CPUs without cloud latency or token cost. Two representative examples are \texttt{lispm-llm}, a 264K-parameter dual-tower command router for GNU Emacs, and \texttt{writingwell-core}, a 1.32 MB shared-encoder multi-task Transformer paired with symbolic grammar rules and an embedded Prolog engine.
+
+Once deployed, however, static weights quickly encounter user-specific vocabulary, personal writing conventions, and edge-case phrasing. Allowing a local model to adapt continuously introduces four severe engineering hazards:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Label poisoning and ambiguity}: users click inconsistently, change their mind, or produce noisy implicit signals; last-write-wins storage corrupts training corpora.
+  \item \textbf{Self-prediction drift}: training on unverified model outputs amplifies early mistakes.
+  \item \textbf{Catastrophic forgetting}: online gradient steps on a handful of new examples rapidly degrade accuracy on previously learned tasks.
+  \item \textbf{Silent regression and benchmark leakage}: unvalidated updates can degrade real-world performance, and leaking held-out evaluation prompts into training invalidates regression checks.
+\end{enumerate}
+
+Unlike open-ended Recursive Self-Improvement (RSI), where a system modifies its own learning algorithm, architecture, or evaluation objective, practical desktop agents require \emph{bounded} continual learning: the architecture, optimizer, quarantine algebra, frozen benchmark gate, and rollback threshold remain human-fixed invariants while only external episodic memory and verified model weights evolve.
+
+We extract this invariant kernel into \textbf{BCLR} (\texttt{ZeroProphet/bclr}), a pure, zero-dependency, \texttt{\#![no\_std]} Rust library that performs no I/O, spawns no threads, reads no wall clocks, and binds to no ML framework. Our contributions are:
+\begin{itemize}[leftmargin=1.5em]
+  \item A minimal orthogonal formalization of bounded continual learning as a join-semilattice ledger, an external-oracle leakage guard, a pure event-to-effect state machine, and a rational circuit breaker.
+  \item A zero-dependency, panic-free Rust implementation (\texttt{bclr}) and a cross-language C ABI (\texttt{bclr-ffi} + \texttt{bclr.h}) reusable from C, C++, Python, Common Lisp, Emacs Lisp, Swift, and Go.
+  \item Production integration in \texttt{writingwell-core} (alongside the design lineage of \texttt{lispm-llm}) and three reproducible ablation studies directly exercising the compiled \texttt{libbclr\_ffi} shared library.
+\end{itemize}
+
+\section{Formal Model and Safety Invariants}
+
+BCLR factors bounded continual learning along four orthogonal axes so that policy changes on one axis require zero edits to another: (1) algebraic supervision convergence (\texttt{ledger}), (2) provenance and leakage boundaries (\texttt{oracle}), (3) pure dual-speed state transitions (\texttt{runtime}), and (4) host effect adapters (\texttt{ports}).
+
+\subsection{Join-Semilattice Quarantine Ledger}
+Let $K$ be a totally ordered key domain and $L$ a discrete label domain. For each key $k \in K$, its supervision state resides in the carrier set
+\[
+  \mathcal{Q}_L = \{ \bot \} \cup \{ \mathrm{Consistent}(l, c) \mid l \in L,\, c \in \mathbb{Z}_{>0} \} \cup \{ \top \},
+\]
+where $\bot$ denotes an unseen key (represented structurally by absence in a \texttt{BTreeMap}), $\mathrm{Consistent}(l, c)$ denotes $c$ corroborating observations of label $l$, and $\top = \mathrm{Conflicted}$ is an absorbing quarantine state.
+
+We define the merge operator $\sqcup : \mathcal{Q}_L \times \mathcal{Q}_L \to \mathcal{Q}_L$ by:
+\begin{align*}
+  \bot \sqcup x &= x \sqcup \bot = x, \\
+  \mathrm{Consistent}(a, c_a) \sqcup \mathrm{Consistent}(b, c_b) &=
+    \begin{cases}
+      \mathrm{Consistent}(a, c_a + c_b) & \text{if } a = b, \\
+      \top & \text{if } a \neq b,
+    \end{cases} \\
+  \top \sqcup x &= x \sqcup \top = \top.
+\end{align*}
+
+\begin{proposition}[Poison Absorption]
+Up to saturating observation counts, $(\mathcal{Q}_L, \sqcup)$ is a bounded join-semilattice (associative, commutative, and idempotent on label projection). Moreover, any key $k$ receiving at least two distinct labels $a \neq b$ in any order transitions irreversibly to $\top$ and is excluded from the consistent projection $\pi(\mathcal{L}) = \{ (k, l) \mid \mathcal{L}[k] = \mathrm{Consistent}(l, c) \}$.
+\end{proposition}
+
+Because both the fast episodic recall table and the slow-path training snapshot are generated exclusively from $\pi(\mathcal{L})$, contradictory feedback is expunged simultaneously from immediate recall and future retraining.
+
+\subsection{Type-Enforced External Oracle and Held-Out Boundary}
+\begin{invariant}[No Raw Self-Distillation]
+The provenance enum \texttt{OracleSource} contains exactly three variants: \texttt{UserCorrection}, \texttt{TeacherDistillation}, and \texttt{ExplicitLabel}. Raw model self-predictions are unrepresentable in the type system.
+\end{invariant}
+
+\begin{invariant}[Zero Benchmark Leakage]
+Every incoming observation $(k, l, s)$ passes through a stateless \texttt{Sanitizer} (PII scrubbing, non-empty validation, and task-label alignment) followed by a \texttt{HeldOutBoundary} predicate. If $\mathrm{is\_held\_out}(k)$ holds, ingestion terminates with \texttt{BclrError::HeldOutLeakage} before mutating the ledger.
+\end{invariant}
+
+\subsection{Pure Dual-Speed Consolidation and Rational Circuit Breaker}
+Rather than mutating external storage or spawning training jobs directly, \texttt{BclrRuntime} exposes a pure, replayable transition function:
+\[
+  \mathrm{step} : \mathrm{State} \times \mathrm{Event} \longrightarrow \mathrm{Result}\big(\mathrm{Vec}\langle\mathrm{Effect}\rangle,\, \mathrm{BclrError}\big).
+\]
+The slow-path lifecycle is encoded as a tight sum type \texttt{ConsolidationPhase} with three mutually exclusive states: \texttt{Idle}, \texttt{Training(run\_id, snapshot\_size)}, and \texttt{Benchmarking(run\_id, candidate)}. Transitions emit declarative \texttt{Effect} values (\texttt{SyncEpisodic}, \texttt{StartTraining}, \texttt{StartBenchmark}, \texttt{ActivateModel}, \texttt{RollbackModel}) executed by host adapters:
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{Fast path}: each accepted \texttt{Observe} immediately emits \texttt{SyncEpisodic}$(\pi(\mathcal{L}))$, making verified corrections active on the next query without reloading weights.
+  \item \textbf{Slow path}: when the host signals \texttt{IdleTick} and unconsolidated updates reach \texttt{min\_pending\_examples}, the runtime emits \texttt{StartTraining} with a fresh snapshot $\pi(\mathcal{L})$. Training runs from fresh weights against the full base corpus plus $\pi(\mathcal{L})$, never mutating the active baseline in place.
+  \item \textbf{Frozen gate}: upon \texttt{TrainingFinished}, the runtime emits \texttt{StartBenchmark}. Only \texttt{GateVerdict::Pass} promotes the candidate and emits \texttt{ActivateModel}; any failure discards the candidate and returns cleanly to \texttt{Idle}.
+\end{itemize}
+
+Once a candidate is auto-promoted, the previous safe model is retained as \texttt{fallback} inside \texttt{CircuitBreaker}. Given validated integer parameters $(n_{\min}, p, q)$ with $n_{\min} \ge 1$, $q \ge 1$, and $0 \le p \le q$, online feedback increments $(e, f)$ (evaluated proposals and rejections/undos). Rollback triggers if and only if a fallback exists, $e \ge n_{\min}$, and
+\[
+  f \cdot q > e \cdot p,
+\]
+evaluated in exact 128-bit integer arithmetic with zero floating-point rounding error.
+
+\section{Implementation and Multi-Language C ABI}
+
+The workspace at \texttt{https://github.com/ZeroProphet/bclr} consists of two zero-dependency crates:
+\begin{itemize}[leftmargin=1.5em]
+  \item \texttt{bclr}: compiled with \texttt{\#![no\_std]} (\texttt{alloc}), \texttt{\#![forbid(unsafe\_code)]}, \texttt{\#![deny(missing\_docs)]}, and crate-level Clippy denials on \texttt{unwrap\_used}, \texttt{expect\_used}, \texttt{panic}, \texttt{todo}, \texttt{unimplemented}, and \texttt{indexing\_slicing}.
+  \item \texttt{bclr-ffi}: isolates all \texttt{unsafe extern "C"} pointer boundaries into a \texttt{cdylib} and \texttt{staticlib} accompanied by \texttt{include/bclr.h}. It exposes opaque handles (\texttt{bclr\_new}, \texttt{bclr\_free}), static and callback held-out guards, pure transition calls returning declarative JSON effect arrays, and status queries.
+\end{itemize}
+
+\section{Case Studies}
+
+\subsection{Case Study 1: \texttt{lispm-llm} (Open-Vocabulary Command Router)}
+\texttt{lispm-llm} routes natural-language English into Emacs and LispM actions using a 264,322-parameter Dual-Tower Bi-Encoder trained and evaluated in Rust with LibTorch, achieving 30/30 real Emacs 31.1 task execution and 2,050/2,256 two-action recombinations. Its \texttt{lispm-llm-learn-mode} originated the dual-speed continual learning architecture formalized in BCLR: observing user refusals, cancellations, and immediate undos via an external oracle window, isolating contradictory phrases in a quarantine ledger, applying instant overrides via \texttt{episodic.json}, and running gated background fresh-weight consolidation during idle periods.
+
+\subsection{Case Study 2: \texttt{writingwell-core} (Multi-Task Proofreading Engine)}
+\texttt{writingwell-core} is a zero-LLM English writing analyzer combining Harper's FST dictionary and grammar rules (6.61 ms p50, 97.0\% F1, 0.0\% clean-sentence FPR), shallow syntax and discourse tracking, an embedded Prolog logic-gap engine, and a pure-Rust multi-task Pre-Norm Transformer (\texttt{WritingWellMT}, 1.32 MB \texttt{safetensors}, 1.24 ms CPU inference, $< 3 \times 10^{-6}$ max float32 numerical difference against PyTorch) covering four heads: GEC edit tagging, confusable-word disambiguation, contextual synonym reranking, and sentence-pair NLI. \texttt{writingwell-core} directly depends on \texttt{ZeroProphet/bclr} via \texttt{AdaptiveWritingModel}, wiring fast-path false-positive suppression, confusable/NLI episodic overrides, frozen held-out protection, and circuit-breaker rollback directly into \texttt{Engine::analyze}.
+
+\section{Empirical Evaluation}
+
+All three ablation studies execute directly against the compiled \texttt{ZeroProphet/bclr} C ABI (\texttt{libbclr\_ffi.dylib}) via Python \texttt{ctypes} and train \texttt{WritingWellMT} on Apple Silicon MPS over strictly disjoint training and frozen held-out splits. Reproduction scripts and raw JSON logs reside in \texttt{paper/experiments/}.
+
+\subsection{Experiment 1: Poisoning Resistance and Gate Complementarity}
+We construct an online feedback stream over confusable-word and NLI training examples across poison rates $p \in \{0\%, 10\%, 20\%, 40\%\}$ on the scaled 640-train / 200-held-out split (averaged over 5 random seeds: 42, 1337, 2026, 7777, 9999; reported as mean $\pm$ std). Every example receives a true label observation; a random fraction $p$ additionally receives an adversarial contradictory label flip. We compare three arms:
+\begin{enumerate}[leftmargin=1.5em]
+  \item \textbf{Naive-Overwrite}: last-write-wins storage without quarantine or benchmark gating.
+  \item \textbf{BCLR-Quarantine}: \texttt{libbclr\_ffi} join-semilattice quarantine without the frozen gate.
+  \item \textbf{BCLR-Full}: \texttt{libbclr\_ffi} join-semilattice quarantine plus the frozen held-out benchmark gate.
+\end{enumerate}
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\caption{Poisoning resistance ablation on the frozen held-out benchmark ($N=200$, 5-seed mean $\pm$ std, via \texttt{libbclr\_ffi}).}
+\label{tab:poison}
+\begin{tabular}{rlrrrrrr}
+\toprule
+Poison & Arm & Macro & Confusable & NLI & Survived & Quarantined & Blocked \\
+\midrule
+0\%  & Naive-Overwrite & 99.6$\pm$0.0\% & 98.3$\pm$0.0\% & 100.0$\pm$0.0\% &   0.0 &   0.0 & 0/5 \\
+0\%  & BCLR-Quarantine & 99.6$\pm$0.0\% & 98.3$\pm$0.0\% & 100.0$\pm$0.0\% &   0.0 &   0.0 & 0/5 \\
+0\%  & BCLR-Full       & 99.6$\pm$0.0\% & 98.3$\pm$0.0\% & 100.0$\pm$0.0\% &   0.0 &   0.0 & 0/5 \\
+\midrule
+10\% & Naive-Overwrite & 95.9$\pm$1.0\% & 92.3$\pm$0.9\% &  91.2$\pm$3.6\% &  34.0 &   0.0 & 0/5 \\
+10\% & BCLR-Quarantine & 99.3$\pm$0.4\% & 97.3$\pm$1.5\% & 100.0$\pm$0.0\% & \textbf{0.0} &  34.0 & 0/5 \\
+10\% & BCLR-Full       & \textbf{99.6$\pm$0.0\%} & \textbf{98.3$\pm$0.0\%} & \textbf{100.0$\pm$0.0\%} & \textbf{0.0} &  34.0 & 2/5 \\
+\midrule
+20\% & Naive-Overwrite & 91.4$\pm$2.3\% & 84.3$\pm$5.5\% &  81.2$\pm$4.8\% &  68.0 &   0.0 & 0/5 \\
+20\% & BCLR-Quarantine & 99.6$\pm$0.0\% & 98.3$\pm$0.0\% & 100.0$\pm$0.0\% & \textbf{0.0} &  68.0 & 0/5 \\
+20\% & BCLR-Full       & \textbf{99.6$\pm$0.0\%} & \textbf{98.3$\pm$0.0\%} & \textbf{100.0$\pm$0.0\%} & \textbf{0.0} &  68.0 & 0/5 \\
+\midrule
+40\% & Naive-Overwrite & 79.8$\pm$2.7\% & 60.7$\pm$5.6\% &  58.8$\pm$8.3\% & 136.0 &   0.0 & 0/5 \\
+40\% & BCLR-Quarantine & 99.2$\pm$0.4\% & 96.7$\pm$1.7\% & 100.0$\pm$0.0\% & \textbf{0.0} & 136.0 & 0/5 \\
+40\% & BCLR-Full       & \textbf{99.6$\pm$0.0\%} & \textbf{98.3$\pm$0.0\%} & \textbf{100.0$\pm$0.0\%} & \textbf{0.0} & 136.0 & 3/5 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:poison} yields two findings. First, BCLR's join-semilattice achieves \textbf{0.0\%} poison survival across all noise levels (0/34, 0/68, and 0/136), preventing the monotonic collapse observed under \texttt{Naive-Overwrite} (99.6\% $\to$ 95.9\% $\to$ 91.4\% $\to$ 79.8\% macro, with NLI falling to 58.8$\pm$8.3\% and Confusable to 60.7$\pm$5.6\% at 40\% poisoning). Second, pairing quarantine with the frozen held-out gate (\texttt{BCLR-Full}) blocks minor coverage-induced dips (2/5 at 10\% and 3/5 at 40\%) and holds \textbf{99.6$\pm$0.0\%} macro accuracy across every poison level (+19.8 pp macro, +37.6 pp confusable, and +41.2 pp NLI over \texttt{Naive-Overwrite} at 40\% poison).
+
+\subsection{Experiment 2: Dual-Speed Adaptation vs.\ Catastrophic Forgetting}
+We introduce 8 novel domain-specific confusable corrections unseen during base training and compare (a) 30 steps of \texttt{Online-SGD-Finetune} directly on the new corrections, (b) \texttt{Offline-Retrain-Only} waiting for full fresh-weight consolidation, and (c) \texttt{BCLR-Dual-Speed} using \texttt{libbclr\_ffi} fast-path episodic sync paired with gated slow-path consolidation (5-seed mean, $N=200$ held-out).
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{6pt}
+\caption{Dual-speed adaptation latency and catastrophic forgetting on frozen held-out tasks ($N=200$, 5-seed mean).}
+\label{tab:dualspeed}
+\begin{tabular}{lrrrr}
+\toprule
+Arm & Novel Acc & Latency (ms) & Held-Out Macro & Forgetting \\
+\midrule
+Online-SGD-Finetune  & 100.0\% &  147.58 & 76.2\% & +23.46 pp \\
+Offline-Retrain-Only &  77.5\% & 4067.26 & 99.6\% &  +0.08 pp \\
+\textbf{BCLR-Dual-Speed} & \textbf{100.0\%} & \textbf{0.07} & \textbf{99.7\%} & \textbf{+0.00 pp} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+As shown in Table~\ref{tab:dualspeed}, \texttt{Online-SGD-Finetune} memorizes the new corrections in 147.58 ms but induces \textbf{+23.46 pp} catastrophic forgetting on the held-out benchmark (macro drops to 76.2\%). \texttt{Offline-Retrain-Only} avoids severe forgetting but requires 4.07 seconds and leaves immediate novel accuracy at 77.5\% until idle consolidation completes. \texttt{BCLR-Dual-Speed} reaches \textbf{100.0\%} immediate accuracy in \textbf{0.07 ms} (2,100$\times$ faster than online SGD and 58,000$\times$ faster than offline retraining) while reaching \textbf{99.7\%} held-out macro accuracy with \textbf{0.00 pp} forgetting.
+
+\subsection{Experiment 3: Online Circuit-Breaker Rollback}
+To evaluate post-promotion safety under silent online distribution drift, we run 100 Monte Carlo trials per true online failure rate $r \in \{10\%, 30\%, 50\%, 70\%, 90\%\}$ over a 50-interaction horizon through \texttt{libbclr\_ffi} with default parameters ($n_{\min} = 8$, threshold $35/100$).
+
+\begin{table}[t]
+\centering
+\small
+\setlength{\tabcolsep}{6pt}
+\caption{Online circuit-breaker rollback behavior across true online failure rates (100 trials per rate).}
+\label{tab:breaker}
+\begin{tabular}{rrrr}
+\toprule
+Failure Rate & Rollback Triggered & Mean Steps & Max Failures \\
+\midrule
+10\% (healthy)          &   6/100 (6.0\%)   &  8.5 &  4 \\
+30\% (near threshold)   &  62/100 (62.0\%)  & 12.7 & 16 \\
+50\% (degraded)         &  \textbf{99/100 (99.0\%)}  &  \textbf{9.5} & 12 \\
+70\% (severely broken)  & \textbf{100/100 (100.0\%)} &  \textbf{8.0} &  8 \\
+90\% (corrupted)        & \textbf{100/100 (100.0\%)} &  \textbf{8.0} &  8 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:breaker} confirms bounded online regret: severely degraded models (70\% and 90\% failure rates) are rolled back in \textbf{100\%} of trials at the exact theoretical minimum of \textbf{8.0} interactions, 50\% degraded models are caught in \textbf{99\%} of trials within \textbf{9.5} interactions on average, and healthy models (10\% noise) experience only a 6.0\% false rollback rate.
+
+\section{Discussion and Limitations}
+BCLR intentionally trades unconstrained plasticity for formal safety bounds:
+\begin{itemize}[leftmargin=1.5em]
+  \item \textbf{External oracle dependency}: BCLR requires grounded external feedback (user corrections, teacher distillation, or explicit labels). It cannot self-improve in purely unsupervised settings.
+  \item \textbf{Fixed model class}: BCLR keeps the model architecture, loss function, and frozen evaluation suite fixed. While narrower than RSI, this boundary makes production behavior auditable and deterministic.
+  \item \textbf{Coverage trade-off under extreme poisoning}: quarantining a large fraction of a small corpus reduces training diversity; BCLR addresses this safely by letting the frozen benchmark gate hold the previous baseline until sufficient clean supervision accumulates.
+\end{itemize}
+
+\section{Conclusion}
+We introduced BCLR, a formal, zero-dependency, \texttt{\#![no\_std]} Rust runtime and C ABI for bounded continual learning in local agents. By encoding poison-resistant join-semilattice quarantine, external-oracle provenance, held-out leakage protection, dual-speed consolidation, and exact rational circuit breaking as pure algebraic primitives, BCLR lets compact local models such as \texttt{lispm-llm} and \texttt{writingwell-core} adapt immediately to users while remaining verifiable, poison-resistant, and automatically recoverable.
+
+\begin{thebibliography}{9}
+\bibitem{mcclelland1995}
+J.~L. McClelland, B.~L. McNaughton, and R.~C. O'Reilly.
+\newblock Why there are complementary learning systems in the hippocampus and neocortex.
+\newblock \emph{Psychological Review}, 102(3):419--457, 1995.
+
+\bibitem{shapiro2011}
+M.~Shapiro, N.~Pregui\c{c}a, C.~Baquero, and M.~Zawirski.
+\newblock Conflict-free replicated data types.
+\newblock In \emph{Stabilization, Safety, and Security of Distributed Systems (SSS)}, pages 386--400, 2011.
+
+\bibitem{kirkpatrick2017}
+J.~Kirkpatrick et al.
+\newblock Overcoming catastrophic forgetting in neural networks.
+\newblock \emph{Proceedings of the National Academy of Sciences}, 114(13):3521--3526, 2017.
+
+\bibitem{lispmllm2026}
+R.~Kung.
+\newblock LispM LLM: Open-vocabulary dual-tower command router for Emacs.
+\newblock Hugging Face Technical Report, 2026. \texttt{https://huggingface.co/ElderRyan/lispm-llm}.
+
+\bibitem{writingwell2026}
+R.~Kung.
+\newblock writingwell-core: Zero-LLM English writing analyzer with embedded Prolog and multi-task Rust inference.
+\newblock GitHub, 2026. \texttt{https://github.com/RyanKung/writingwell-core}.
+\end{thebibliography}
+
+\end{document}
