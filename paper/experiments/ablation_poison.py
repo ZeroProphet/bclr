@@ -17,8 +17,13 @@ import json
 import pathlib
 import random
 import statistics
+import sys
 import torch
 import torch.nn.functional as F
+
+_WW_TRAIN = pathlib.Path("/Users/ryan/agents/writingwell-core/training")
+if _WW_TRAIN.exists() and str(_WW_TRAIN) not in sys.path:
+    sys.path.insert(0, str(_WW_TRAIN))
 
 from data import (
     CONFUSABLE_CLASSES,
@@ -271,9 +276,9 @@ def main() -> None:
     parser.add_argument(
         "--out-json",
         type=pathlib.Path,
-        default=pathlib.Path("training/ablation_poison_results.json"),
+        default=pathlib.Path("/Users/ryan/agents/bclr/paper/experiments/ablation_poison_results.json"),
     )
-    parser.add_argument("--epochs", type=int, default=120)
+    parser.add_argument("--epochs", type=int, default=80)
     args = parser.parse_args()
 
     device = torch.device(
@@ -287,13 +292,23 @@ def main() -> None:
     syn_base, syn_eval = build_synonym_splits()
     nli_base, nli_eval = build_nli_splits()
 
-    seeds = [42, 1337, 2026]
+    seeds = [42, 1337, 2026, 7777, 9999]
     poison_rates = [0.0, 0.1, 0.2, 0.4]
 
     summary: dict[str, list[dict]] = {"runs": []}
 
     print("\n| Poison Rate | Arm | Held-Out Macro | Confusable | NLI | Poison Survived | Quarantined | Gate Blocked |")
     print("| ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: |")
+
+    # Train clean baseline once per seed (reused across all poison rates).
+    base_metrics_by_seed = {
+        seed: train_and_eval_once(
+            gec_base, conf_base, syn_base, nli_base,
+            gec_eval, conf_eval, syn_eval, nli_eval,
+            seed=seed, device=device, epochs=args.epochs,
+        )
+        for seed in seeds
+    }
 
     for p_rate in poison_rates:
         arm_records: dict[str, list[dict]] = {
@@ -304,13 +319,7 @@ def main() -> None:
 
         for seed in seeds:
             rng = random.Random(seed + int(p_rate * 1000))
-
-            # Clean baseline metrics for the frozen gate (same seed)
-            base_metrics = train_and_eval_once(
-                gec_base, conf_base, syn_base, nli_base,
-                gec_eval, conf_eval, syn_eval, nli_eval,
-                seed=seed, device=device, epochs=args.epochs,
-            )
+            base_metrics = base_metrics_by_seed[seed]
 
             # Construct feedback stream over confusable + NLI training examples.
             # Every example receives a true observation; fraction p_rate ALSO receives a flipped label.
@@ -415,8 +424,11 @@ def main() -> None:
 
         for arm_name, rows in arm_records.items():
             macro_mean = statistics.mean(r["macro_avg"] for r in rows)
+            macro_std = statistics.stdev(r["macro_avg"] for r in rows) if len(rows) > 1 else 0.0
             conf_mean = statistics.mean(r["confusable_acc"] for r in rows)
+            conf_std = statistics.stdev(r["confusable_acc"] for r in rows) if len(rows) > 1 else 0.0
             nli_mean = statistics.mean(r["nli_acc"] for r in rows)
+            nli_std = statistics.stdev(r["nli_acc"] for r in rows) if len(rows) > 1 else 0.0
             ps_mean = statistics.mean(r["poison_survived"] for r in rows)
             q_mean = statistics.mean(r["quarantined"] for r in rows)
             gb_sum = sum(r["gate_blocked"] for r in rows)
@@ -424,17 +436,20 @@ def main() -> None:
                 "poison_rate": p_rate,
                 "arm": arm_name,
                 "macro_avg": round(macro_mean, 4),
+                "macro_std": round(macro_std, 4),
                 "confusable_acc": round(conf_mean, 4),
+                "confusable_std": round(conf_std, 4),
                 "nli_acc": round(nli_mean, 4),
+                "nli_std": round(nli_std, 4),
                 "poison_survived": round(ps_mean, 2),
                 "quarantined": round(q_mean, 2),
-                "gate_blocked_of_3": gb_sum,
+                "gate_blocked": f"{gb_sum}/{len(rows)}",
             }
             summary["runs"].append(row_summary)
             print(
-                f"| {p_rate * 100:4.0f}% | {arm_name:15s} | {macro_mean * 100:6.1f}% | "
-                f"{conf_mean * 100:6.1f}% | {nli_mean * 100:6.1f}% | "
-                f"{ps_mean:5.1f} | {q_mean:5.1f} | {gb_sum}/3 |"
+                f"| {p_rate * 100:4.0f}% | {arm_name:15s} | {macro_mean * 100:5.1f}±{macro_std * 100:3.1f}% | "
+                f"{conf_mean * 100:5.1f}±{conf_std * 100:3.1f}% | {nli_mean * 100:5.1f}±{nli_std * 100:3.1f}% | "
+                f"{ps_mean:5.1f} | {q_mean:5.1f} | {gb_sum}/{len(rows)} |"
             )
 
     args.out_json.write_text(json.dumps(summary, indent=2))

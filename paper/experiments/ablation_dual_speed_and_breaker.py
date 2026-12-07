@@ -12,9 +12,14 @@ import json
 import pathlib
 import random
 import statistics
+import sys
 import time
 import torch
 import torch.nn.functional as F
+
+_WW_TRAIN = pathlib.Path("/Users/ryan/agents/writingwell-core/training")
+if _WW_TRAIN.exists() and str(_WW_TRAIN) not in sys.path:
+    sys.path.insert(0, str(_WW_TRAIN))
 
 from ablation_poison import BclrFfiClient, train_and_eval_once
 from data import (
@@ -74,7 +79,7 @@ def run_dual_speed_experiment(
         ("Check the diff than merge it.", 3, "then"),
     ]
 
-    seeds = [42, 1337, 2026]
+    seeds = [42, 1337, 2026, 7777, 9999]
     arms: dict[str, list[dict]] = {
         "Online-SGD-Finetune": [],
         "Offline-Retrain-Only": [],
@@ -302,14 +307,15 @@ def main() -> None:
     parser.add_argument(
         "--out-json",
         type=pathlib.Path,
-        default=pathlib.Path("training/ablation_dual_speed_and_breaker_results.json"),
+        default=pathlib.Path("/Users/ryan/agents/bclr/paper/experiments/ablation_dual_speed_and_breaker_results.json"),
     )
+    parser.add_argument("--epochs", type=int, default=80)
     args = parser.parse_args()
 
     device = torch.device(
         "mps" if torch.backends.mps.is_available() else ("cuda" if torch.cuda.is_available() else "cpu")
     )
-    exp2 = run_dual_speed_experiment(args.bclr_lib, device)
+    exp2 = run_dual_speed_experiment(args.bclr_lib, device, epochs=args.epochs)
     exp3 = run_circuit_breaker_experiment(args.bclr_lib)
 
     args.out_json.write_text(json.dumps({"experiment_2_dual_speed": exp2, "experiment_3_circuit_breaker": exp3}, indent=2))

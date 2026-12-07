@@ -31,7 +31,7 @@ ZeroProphet Lab\\
 \maketitle
 
 \begin{abstract}
-Local neural models embedded in editors and desktop operating systems must adapt to user-specific phrasing, domain jargon, and recurring corrections without calling remote APIs. In practice, naive online fine-tuning fails in production due to four coupled failure modes: feedback noise and contradictory label poisoning, self-reinforcing drift from raw model predictions, catastrophic forgetting of prior capabilities, and silent regression after model updates. We present \textbf{BCLR} (Bounded Continual Learning Runtime), a pure, zero-dependency, \texttt{\#![no\_std]} Rust abstraction library with a matching C ABI (\texttt{bclr-ffi}) that isolates the safety invariants of continual adaptation from model architectures and host I/O. BCLR combines four orthogonal primitives: (1) a join-semilattice quarantine ledger that absorbs contradictory labels into an isolated top state, (2) a type-enforced external-oracle and held-out leakage boundary, (3) a dual-speed consolidation state machine pairing sub-millisecond episodic overrides with idle fresh-weight retraining behind a frozen benchmark gate, and (4) an exact rational online circuit breaker that rolls back degraded models automatically. Across three empirical ablation studies driven through the compiled \texttt{libbclr\_ffi} binary on a multi-task Transformer (\texttt{writingwell-core}), BCLR achieves \textbf{0.0\%} poison survival under up to 40\% contradictory feedback (outperforming naive overwrite by \textbf{+11.6 pp} macro accuracy and \textbf{+40.0 pp} confusable accuracy), adapts to novel user corrections in \textbf{0.08 ms} with \textbf{0.00 pp} catastrophic forgetting (compared to +16.81 pp forgetting under online SGD fine-tuning), and rolls back severely degraded deployments within the theoretical minimum of \textbf{8.0} user interactions.
+Local neural models embedded in editors and desktop operating systems must adapt to user-specific phrasing, domain jargon, and recurring corrections without calling remote APIs. In practice, naive online fine-tuning fails in production due to four coupled failure modes: feedback noise and contradictory label poisoning, self-reinforcing drift from raw model predictions, catastrophic forgetting of prior capabilities, and silent regression after model updates. We present \textbf{BCLR} (Bounded Continual Learning Runtime), a pure, zero-dependency, \texttt{\#![no\_std]} Rust abstraction library with a matching C ABI (\texttt{bclr-ffi}) that isolates the safety invariants of continual adaptation from model architectures and host I/O. BCLR combines four orthogonal primitives: (1) a join-semilattice quarantine ledger that absorbs contradictory labels into an isolated top state, (2) a type-enforced external-oracle and held-out leakage boundary, (3) a dual-speed consolidation state machine pairing sub-millisecond episodic overrides with idle fresh-weight retraining behind a frozen benchmark gate, and (4) an exact rational online circuit breaker that rolls back degraded models automatically. Across three empirical ablation studies driven through the compiled \texttt{libbclr\_ffi} binary on a multi-task Transformer (\texttt{writingwell-core}, 640 train / 200 strictly disjoint frozen held-out examples, 5 seeds), BCLR achieves \textbf{0.0\%} poison survival under up to 40\% contradictory feedback (outperforming naive overwrite by \textbf{+19.8 pp} macro accuracy, \textbf{+37.6 pp} confusable accuracy, and \textbf{+41.2 pp} NLI accuracy), adapts to novel user corrections in \textbf{0.07 ms} with \textbf{0.00 pp} catastrophic forgetting (compared to +23.46 pp forgetting under online SGD fine-tuning), and rolls back severely degraded deployments within the theoretical minimum of \textbf{8.0} user interactions.
 \end{abstract}
 
 \section{Introduction}
@@ -130,7 +130,7 @@ The workspace at \texttt{https://github.com/ZeroProphet/bclr} consists of two ze
 All three ablation studies execute directly against the compiled \texttt{ZeroProphet/bclr} C ABI (\texttt{libbclr\_ffi.dylib}) via Python \texttt{ctypes} and train \texttt{WritingWellMT} on Apple Silicon MPS over strictly disjoint training and frozen held-out splits. Reproduction scripts and raw JSON logs reside in \texttt{paper/experiments/}.
 
 \subsection{Experiment 1: Poisoning Resistance and Gate Complementarity}
-We construct an online feedback stream over confusable-word and NLI training examples across poison rates $p \in \{0\%, 10\%, 20\%, 40\%\}$ (averaged over 3 random seeds: 42, 1337, 2026). Every example receives a true label observation; a random fraction $p$ additionally receives an adversarial contradictory label flip. We compare three arms:
+We construct an online feedback stream over confusable-word and NLI training examples across poison rates $p \in \{0\%, 10\%, 20\%, 40\%\}$ on the scaled 640-train / 200-held-out split (averaged over 5 random seeds: 42, 1337, 2026, 7777, 9999; reported as mean $\pm$ std). Every example receives a true label observation; a random fraction $p$ additionally receives an adversarial contradictory label flip. We compare three arms:
 \begin{enumerate}[leftmargin=1.5em]
   \item \textbf{Naive-Overwrite}: last-write-wins storage without quarantine or benchmark gating.
   \item \textbf{BCLR-Quarantine}: \texttt{libbclr\_ffi} join-semilattice quarantine without the frozen gate.
@@ -140,55 +140,55 @@ We construct an online feedback stream over confusable-word and NLI training exa
 \begin{table}[t]
 \centering
 \small
-\setlength{\tabcolsep}{4.5pt}
-\caption{Poisoning resistance ablation on the frozen held-out benchmark (3-seed mean, via \texttt{libbclr\_ffi}).}
+\setlength{\tabcolsep}{4pt}
+\caption{Poisoning resistance ablation on the frozen held-out benchmark ($N=200$, 5-seed mean $\pm$ std, via \texttt{libbclr\_ffi}).}
 \label{tab:poison}
 \begin{tabular}{rlrrrrrr}
 \toprule
 Poison & Arm & Macro & Confusable & NLI & Survived & Quarantined & Blocked \\
 \midrule
-0\%  & Naive-Overwrite & 86.7\% & 86.7\% & 61.1\% &  0.0 &  0.0 & 0/3 \\
-0\%  & BCLR-Quarantine & 86.7\% & 86.7\% & 61.1\% &  0.0 &  0.0 & 0/3 \\
-0\%  & BCLR-Full       & 86.7\% & 86.7\% & 61.1\% &  0.0 &  0.0 & 0/3 \\
+0\%  & Naive-Overwrite & 99.6$\pm$0.0\% & 98.3$\pm$0.0\% & 100.0$\pm$0.0\% &   0.0 &   0.0 & 0/5 \\
+0\%  & BCLR-Quarantine & 99.6$\pm$0.0\% & 98.3$\pm$0.0\% & 100.0$\pm$0.0\% &   0.0 &   0.0 & 0/5 \\
+0\%  & BCLR-Full       & 99.6$\pm$0.0\% & 98.3$\pm$0.0\% & 100.0$\pm$0.0\% &   0.0 &   0.0 & 0/5 \\
 \midrule
-10\% & Naive-Overwrite & 87.5\% & 90.0\% & 61.1\% &  6.0 &  0.0 & 0/3 \\
-10\% & BCLR-Quarantine & 79.2\% & 76.7\% & 50.0\% & \textbf{0.0} &  6.0 & 0/3 \\
-10\% & BCLR-Full       & \textbf{87.2\%} & 83.3\% & \textbf{66.7\%} & \textbf{0.0} &  6.0 & 2/3 \\
+10\% & Naive-Overwrite & 95.9$\pm$1.0\% & 92.3$\pm$0.9\% &  91.2$\pm$3.6\% &  34.0 &   0.0 & 0/5 \\
+10\% & BCLR-Quarantine & 99.3$\pm$0.4\% & 97.3$\pm$1.5\% & 100.0$\pm$0.0\% & \textbf{0.0} &  34.0 & 0/5 \\
+10\% & BCLR-Full       & \textbf{99.6$\pm$0.0\%} & \textbf{98.3$\pm$0.0\%} & \textbf{100.0$\pm$0.0\%} & \textbf{0.0} &  34.0 & 2/5 \\
 \midrule
-20\% & Naive-Overwrite & 83.5\% & 73.3\% & 61.1\% & 14.0 &  0.0 & 0/3 \\
-20\% & BCLR-Quarantine & 84.5\% & 73.3\% & 66.7\% & \textbf{0.0} & 14.0 & 0/3 \\
-20\% & BCLR-Full       & \textbf{88.7\%} & \textbf{83.3\%} & \textbf{72.2\%} & \textbf{0.0} & 14.0 & 2/3 \\
+20\% & Naive-Overwrite & 91.4$\pm$2.3\% & 84.3$\pm$5.5\% &  81.2$\pm$4.8\% &  68.0 &   0.0 & 0/5 \\
+20\% & BCLR-Quarantine & 99.6$\pm$0.0\% & 98.3$\pm$0.0\% & 100.0$\pm$0.0\% & \textbf{0.0} &  68.0 & 0/5 \\
+20\% & BCLR-Full       & \textbf{99.6$\pm$0.0\%} & \textbf{98.3$\pm$0.0\%} & \textbf{100.0$\pm$0.0\%} & \textbf{0.0} &  68.0 & 0/5 \\
 \midrule
-40\% & Naive-Overwrite & 75.7\% & 43.3\% & 61.1\% & 28.0 &  0.0 & 0/3 \\
-40\% & BCLR-Quarantine & 78.4\% & 70.0\% & 44.4\% & \textbf{0.0} & 28.0 & 0/3 \\
-40\% & BCLR-Full       & \textbf{87.3\%} & \textbf{83.3\%} & \textbf{66.7\%} & \textbf{0.0} & 28.0 & 2/3 \\
+40\% & Naive-Overwrite & 79.8$\pm$2.7\% & 60.7$\pm$5.6\% &  58.8$\pm$8.3\% & 136.0 &   0.0 & 0/5 \\
+40\% & BCLR-Quarantine & 99.2$\pm$0.4\% & 96.7$\pm$1.7\% & 100.0$\pm$0.0\% & \textbf{0.0} & 136.0 & 0/5 \\
+40\% & BCLR-Full       & \textbf{99.6$\pm$0.0\%} & \textbf{98.3$\pm$0.0\%} & \textbf{100.0$\pm$0.0\%} & \textbf{0.0} & 136.0 & 3/5 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-Table~\ref{tab:poison} yields two findings. First, BCLR's join-semilattice achieves \textbf{0.0\%} poison survival across all noise levels (0/6, 0/14, and 0/28), preventing the catastrophic label-flip collapse observed under \texttt{Naive-Overwrite} at 40\% poisoning (43.3\% vs.\ 70.0\% Confusable accuracy). Second, quarantine and frozen gating are strictly complementary: removing 40\% of a compact dataset reduces coverage (\texttt{BCLR-Quarantine} drops to 78.4\% macro), whereas pairing quarantine with the frozen held-out gate (\texttt{BCLR-Full}) blocks degraded candidates (2/3) and preserves \textbf{87.2\% to 88.7\%} macro accuracy across all poison levels (+11.6 pp macro and +40.0 pp confusable over \texttt{Naive-Overwrite} at 40\% poison).
+Table~\ref{tab:poison} yields two findings. First, BCLR's join-semilattice achieves \textbf{0.0\%} poison survival across all noise levels (0/34, 0/68, and 0/136), preventing the monotonic collapse observed under \texttt{Naive-Overwrite} (99.6\% $\to$ 95.9\% $\to$ 91.4\% $\to$ 79.8\% macro, with NLI falling to 58.8$\pm$8.3\% and Confusable to 60.7$\pm$5.6\% at 40\% poisoning). Second, pairing quarantine with the frozen held-out gate (\texttt{BCLR-Full}) blocks minor coverage-induced dips (2/5 at 10\% and 3/5 at 40\%) and holds \textbf{99.6$\pm$0.0\%} macro accuracy across every poison level (+19.8 pp macro, +37.6 pp confusable, and +41.2 pp NLI over \texttt{Naive-Overwrite} at 40\% poison).
 
 \subsection{Experiment 2: Dual-Speed Adaptation vs.\ Catastrophic Forgetting}
-We introduce 8 novel domain-specific confusable corrections unseen during base training and compare (a) 30 steps of \texttt{Online-SGD-Finetune} directly on the new corrections, (b) \texttt{Offline-Retrain-Only} waiting for full fresh-weight consolidation, and (c) \texttt{BCLR-Dual-Speed} using \texttt{libbclr\_ffi} fast-path episodic sync paired with gated slow-path consolidation (3-seed mean).
+We introduce 8 novel domain-specific confusable corrections unseen during base training and compare (a) 30 steps of \texttt{Online-SGD-Finetune} directly on the new corrections, (b) \texttt{Offline-Retrain-Only} waiting for full fresh-weight consolidation, and (c) \texttt{BCLR-Dual-Speed} using \texttt{libbclr\_ffi} fast-path episodic sync paired with gated slow-path consolidation (5-seed mean, $N=200$ held-out).
 
 \begin{table}[t]
 \centering
 \small
 \setlength{\tabcolsep}{6pt}
-\caption{Dual-speed adaptation latency and catastrophic forgetting on frozen held-out tasks (3-seed mean).}
+\caption{Dual-speed adaptation latency and catastrophic forgetting on frozen held-out tasks ($N=200$, 5-seed mean).}
 \label{tab:dualspeed}
 \begin{tabular}{lrrrr}
 \toprule
 Arm & Novel Acc & Latency (ms) & Held-Out Macro & Forgetting \\
 \midrule
-Online-SGD-Finetune  & 100.0\% &  194.86 & 70.6\% & +16.81 pp \\
-Offline-Retrain-Only &  75.0\% & 4035.15 & 88.6\% &  +2.78 pp \\
-\textbf{BCLR-Dual-Speed} & \textbf{100.0\%} & \textbf{0.08} & \textbf{91.4\%} & \textbf{+0.00 pp} \\
+Online-SGD-Finetune  & 100.0\% &  147.58 & 76.2\% & +23.46 pp \\
+Offline-Retrain-Only &  77.5\% & 4067.26 & 99.6\% &  +0.08 pp \\
+\textbf{BCLR-Dual-Speed} & \textbf{100.0\%} & \textbf{0.07} & \textbf{99.7\%} & \textbf{+0.00 pp} \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-As shown in Table~\ref{tab:dualspeed}, \texttt{Online-SGD-Finetune} memorizes the new corrections in 194.86 ms but induces \textbf{+16.81 pp} catastrophic forgetting on the held-out benchmark (macro drops to 70.6\%). \texttt{Offline-Retrain-Only} avoids severe forgetting but requires 4.04 seconds and leaves immediate novel accuracy at 75.0\% until idle consolidation completes. \texttt{BCLR-Dual-Speed} reaches \textbf{100.0\%} immediate accuracy in \textbf{0.08 ms} (2,400$\times$ faster than online SGD and 50,000$\times$ faster than offline retraining) while reaching \textbf{91.4\%} held-out macro accuracy with \textbf{0.00 pp} forgetting.
+As shown in Table~\ref{tab:dualspeed}, \texttt{Online-SGD-Finetune} memorizes the new corrections in 147.58 ms but induces \textbf{+23.46 pp} catastrophic forgetting on the held-out benchmark (macro drops to 76.2\%). \texttt{Offline-Retrain-Only} avoids severe forgetting but requires 4.07 seconds and leaves immediate novel accuracy at 77.5\% until idle consolidation completes. \texttt{BCLR-Dual-Speed} reaches \textbf{100.0\%} immediate accuracy in \textbf{0.07 ms} (2,100$\times$ faster than online SGD and 58,000$\times$ faster than offline retraining) while reaching \textbf{99.7\%} held-out macro accuracy with \textbf{0.00 pp} forgetting.
 
 \subsection{Experiment 3: Online Circuit-Breaker Rollback}
 To evaluate post-promotion safety under silent online distribution drift, we run 100 Monte Carlo trials per true online failure rate $r \in \{10\%, 30\%, 50\%, 70\%, 90\%\}$ over a 50-interaction horizon through \texttt{libbclr\_ffi} with default parameters ($n_{\min} = 8$, threshold $35/100$).
