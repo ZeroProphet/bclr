@@ -1,0 +1,25 @@
+[package]
+name = "bclr-ffi"
+version = "0.1.0"
+edition = "2024"
+description = "C ABI / FFI bindings for bclr (Bounded Continual Learning Runtime)."
+repository = "https://github.com/ZeroProphet/bclr"
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "bclr_ffi"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+bclr = { path = "../.." }
+
+[lints.rust]
+missing_docs = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+indexing_slicing = "deny"
